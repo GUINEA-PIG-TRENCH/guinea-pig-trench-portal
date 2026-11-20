@@ -220,6 +220,31 @@
     c.stroke();
     c.shadowBlur = 0;
 
+    // Fresnel gaze rim — the blob edge facing the pointer brightens at
+    // grazing angles; scroll velocity flares the whole rim (FRESNEL_GAZE).
+    const gaze = window.FRESNEL_GAZE;
+    if (gaze && gaze.gaze > 0.02) {
+      const ang = Math.atan2(gaze.y, gaze.x);
+      const gx = cx + Math.cos(ang) * rx * 0.85;
+      const gy = cy + Math.sin(ang) * ry * 0.85;
+      const rimAlpha = Math.round(Math.min(1, gaze.gaze) * 200);
+      const rimGrad = c.createRadialGradient(gx, gy, 0, gx, gy, Math.max(rx, ry) * 1.1);
+      rimGrad.addColorStop(0, col + rimAlpha.toString(16).padStart(2, '0'));
+      rimGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      c.save();
+      c.beginPath();
+      c.moveTo(cx, cy - ry);
+      c.bezierCurveTo(cx + tr, cy - trY, cx + rx, cy - trY * 0.5, cx + rx, cy);
+      c.bezierCurveTo(cx + rx, cy + brY * 0.5, cx + br, cy + ry, cx, cy + ry);
+      c.bezierCurveTo(cx - bl, cy + ry, cx - rx, cy + blY * 0.5, cx - rx, cy);
+      c.bezierCurveTo(cx - rx, cy - tlY * 0.5, cx - tl, cy - ry, cx, cy - ry);
+      c.closePath();
+      c.clip();
+      c.fillStyle = rimGrad;
+      c.fillRect(0, 0, W, H);
+      c.restore();
+    }
+
     // Label above
     c.fillStyle = col + '66';
     c.font = '7px "Courier New", monospace';
@@ -260,9 +285,11 @@
     const c = v.ctx;
     c.clearRect(0, 0, W, H);
 
-    // Tilt from audio bass (the music tilts the lens)
+    // Tilt from audio bass (the music tilts the lens) + pointer gaze
     const bass = (window.AUDIO_BASS || 0) / 255;
-    const tiltOffset = (bass - 0.1) * 12; // ±5px shift from bass (stronger)
+    const gaze = window.FRESNEL_GAZE;
+    const gazeTilt = gaze ? gaze.x * 6 : 0; // pointer sweeps the lens left/right
+    const tiltOffset = (bass - 0.1) * 12 + gazeTilt; // ±5px shift from bass (stronger)
 
     // Bezier-varied strip widths: wider at center, narrower at edges
     let x = 0, frameIdx = 0;
@@ -312,6 +339,13 @@
     vials.pit.wave += vials.pit.waveVel;
     vials.pit.waveVel *= 0.90; // slightly less damping = more jittery (high freq character)
     vials.pit.wave *= 0.94;
+
+    // Scroll gaze slosh — sweeping the page kicks both fluids
+    const gaze = window.FRESNEL_GAZE;
+    if (gaze && gaze.scroll > 0.05) {
+      vials.vol.waveVel += gaze.scroll * 0.02;
+      vials.pit.waveVel += gaze.scroll * 0.025;
+    }
   }
 
   // ── Capture System ──

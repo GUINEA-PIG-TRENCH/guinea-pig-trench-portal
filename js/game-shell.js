@@ -16,6 +16,25 @@ class GameShell {
     this._built = false
 
     this._bindGameViewer()
+    this._startGazeRim()
+  }
+
+  // ─── FRESNEL GAZE RIM ──────────────────────────────
+  // While an overlay is up, its inner panel gets a grazing-angle rim glow
+  // that follows the pointer and flares with scroll velocity (FRESNEL_GAZE).
+  _startGazeRim() {
+    const tick = () => {
+      const g = window.FRESNEL_GAZE
+      const inner = this._overlay && this._overlay.style.display !== 'none'
+        ? this._overlay.firstElementChild : null
+      if (g && inner) {
+        const rim = Math.round(30 + g.gaze * 110)
+        const a = (g.gaze * 0.22).toFixed(3)
+        inner.style.boxShadow = `inset 0 0 ${rim}px rgba(0,210,255,${a})`
+      }
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
   }
 
   _bindGameViewer() {
@@ -26,6 +45,9 @@ class GameShell {
         const origLaunch = window.launchGame
         window.launchGame = (src, gameId) => {
           this.currentGame = GAMES.find(g => g.id === gameId) || { id: gameId, title: gameId }
+          // Unhosted games never reach the shell (games.js guards too — defense in depth)
+          if (typeof isGameHosted === 'function' &&
+              !isGameHosted(this.currentGame.src ? this.currentGame : { src })) return
           this._showLoading()
           origLaunch(src, gameId)
           this._startCrossfade(1)
@@ -603,6 +625,48 @@ class GameShell {
     }
   }
 }
+
+// ─── POINTER / SCROLL FRESNEL GAZE ──────────────────────────────
+// Shared gaze signal for the portal: where the visitor is looking (pointer,
+// smoothed, -1..1 from viewport center) and how fast they move through the
+// page (decaying scroll energy). The fresnel term pow(d, 3) stays dark at
+// the center and brightens at grazing angles — rims glow when gaze sweeps
+// past an edge. Consumed by the shell rim and the fluid vials' lens.
+const FresnelGaze = {
+  x: 0, y: 0,       // smoothed pointer position
+  tx: 0, ty: 0,     // raw pointer target
+  gaze: 0,          // fresnel intensity 0..1
+  scroll: 0,        // decaying scroll energy 0..1
+  _lastY: 0,
+  _lastT: 0,
+  init() {
+    addEventListener('pointermove', e => {
+      this.tx = (e.clientX / innerWidth) * 2 - 1
+      this.ty = (e.clientY / innerHeight) * 2 - 1
+    }, { passive: true })
+    addEventListener('scroll', () => {
+      const now = performance.now()
+      const dy = Math.abs(scrollY - this._lastY)
+      const dt = Math.max(16, now - this._lastT)
+      this.scroll = Math.min(1, this.scroll + (dy / dt) * 0.15)
+      this._lastY = scrollY
+      this._lastT = now
+    }, { passive: true })
+    const tick = () => {
+      this.x += (this.tx - this.x) * 0.08
+      this.y += (this.ty - this.y) * 0.08
+      const d = Math.min(1, Math.hypot(this.x, this.y))
+      const target = Math.min(1, Math.pow(d, 3) + this.scroll * 0.5)
+      this.gaze += (target - this.gaze) * 0.1
+      this.gaze = Math.max(0, Math.min(1, this.gaze))
+      this.scroll *= 0.94
+      requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+  },
+}
+FresnelGaze.init()
+window.FRESNEL_GAZE = FresnelGaze
 
 // Initialize
 const gameShell = new GameShell()

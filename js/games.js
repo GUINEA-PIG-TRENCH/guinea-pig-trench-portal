@@ -653,20 +653,65 @@ const GAME_PLAY_RANK = {
 // Sort by playability rank (highest first)
 GAMES.sort((a, b) => (GAME_PLAY_RANK[b.id] || 0) - (GAME_PLAY_RANK[a.id] || 0))
 
+// ── Hosting audit (tools/audit-games.js --remote): 53 entries, 46 hosted, 7 unhosted, 0 broken ──
+// These targets are served neither by this repo nor by the org-root Pages site
+// (guinea-pig-trench.github.io). Flagged so cards never request dead paths.
+const UNHOSTED_IDS = new Set([
+  'xeno-ocean-v4',       // ../XENO_OCEAN_v4.html — 404 on org root
+  'torsion-rebound',     // ../TORSION_REBOUND.html — 404 on org root
+  'labyrinth-v3',        // ../MAZE_ARCHITECT.py — not a web page
+  'vanguard-v4',         // ../AURORA_VANGUARD_v4.html — 404 on org root
+  'dealers-3d-hr',       // ../INTERGALACTIC_DEALERS_3D.html — 404 on org root
+  'resonance-breach-v3', // ../RESONANCE_BREACH_v3.html — 404 on org root
+  'mecha-3d-view',       // http://localhost:8080 — local dev only
+])
+GAMES.forEach(g => { if (UNHOSTED_IDS.has(g.id)) g.hosted = false })
+
+// Single source of truth for "can this card actually load?"
+function isGameHosted(game) {
+  if (!game) return false
+  if (game.hosted === false) return false
+  const s = game.src || ''
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(s)) return false
+  return s.endsWith('.html')
+}
+
+// Lightweight notice for unhosted cards (no alert(), no dead iframe)
+function showPortalToast(msg) {
+  let toast = document.getElementById('portal-toast')
+  if (!toast) {
+    toast = document.createElement('div')
+    toast.id = 'portal-toast'
+    toast.style.cssText = `
+      position:fixed;left:50%;bottom:28px;transform:translateX(-50%);
+      z-index:400;padding:10px 18px;border-radius:4px;
+      background:rgba(3,6,15,.92);border:1px solid rgba(255,170,68,.35);
+      color:#ffaa44;font-family:'Courier New',monospace;font-size:10px;
+      letter-spacing:.15em;text-transform:uppercase;pointer-events:none;
+      opacity:0;transition:opacity .3s;
+    `
+    document.body.appendChild(toast)
+  }
+  toast.textContent = msg
+  toast.style.opacity = '1'
+  clearTimeout(toast._hideTimer)
+  toast._hideTimer = setTimeout(() => { toast.style.opacity = '0' }, 2600)
+}
+
 function renderGameGrid() {
   const grid = document.getElementById('game-grid')
   if (!grid) return
 
   grid.innerHTML = GAMES.map(game => `
-    <div class="game-card" data-game="${game.id}" data-src="${game.src}">
+    <div class="game-card" data-game="${game.id}" data-src="${isGameHosted(game) ? game.src : ''}">
       <div class="card-preview" style="
         width:100%;height:200px;
         background:linear-gradient(135deg, ${game.color}, ${game.color}dd);
         display:flex;flex-direction:column;align-items:center;justify-content:center;
         position:relative;overflow:hidden;
       ">
-        <!-- Preview iframe (hidden until hover) -->
-        <iframe class="preview-frame" data-src="${game.src}" style="
+        <!-- Preview iframe (hidden until hover; unhosted games get NO src, so no dead ../ requests) -->
+        <iframe class="preview-frame" data-src="${isGameHosted(game) ? game.src : ''}" style="
           position:absolute;inset:0;width:100%;height:100%;border:none;
           opacity:0;transition:opacity .5s;pointer-events:none;
           transform:scale(1);
@@ -694,7 +739,7 @@ function renderGameGrid() {
             position:absolute;bottom:10px;right:12px;
             color:${game.accent}88;font-size:9px;letter-spacing:.2em;
             text-shadow:0 0 8px ${game.accent}44;
-          ">&#9654; PLAY</div>
+          ">${isGameHosted(game) ? '&#9654; PLAY' : '&#9676; UNHOSTED'}</div>
           ${(game.tags.includes('Music') || game.tags.includes('Rhythm') || game.tags.includes('Radio') || game.tags.includes('Audio')) ?
             `<canvas class="card-waveform" data-accent="${game.accent}" style="
               position:absolute;bottom:0;left:0;right:0;height:40px;
@@ -704,7 +749,9 @@ function renderGameGrid() {
       </div>
       <div class="card-body">
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
-          <span class="card-status live">PLAY NOW</span>
+          ${isGameHosted(game)
+            ? '<span class="card-status live">PLAY NOW</span>'
+            : '<span class="card-status" style="background:rgba(255,170,68,.08);border:1px solid rgba(255,170,68,.3);color:#ffaa44;padding:2px 6px;border-radius:3px;font-size:8px;letter-spacing:.15em">UNHOSTED</span>'}
           ${game.category ? `<span class="card-category">${game.category}</span>` : ''}
         </div>
         <h3>${game.title}</h3>
@@ -723,7 +770,7 @@ function renderGameGrid() {
     allCards.forEach((card, i) => {
       if (i >= 6) return
       const frame = card.querySelector('.preview-frame')
-      if (frame && (!frame.src || frame.src === 'about:blank')) {
+      if (frame && frame.dataset.src && (!frame.src || frame.src === 'about:blank')) {
         frame.src = frame.dataset.src
         frame.style.opacity = '1'
         const overlay = card.querySelector('.card-overlay')
@@ -740,6 +787,8 @@ function renderGameGrid() {
 
     card.addEventListener('mouseenter', () => {
       previewTimeout = setTimeout(() => {
+        // Unhosted cards carry an empty data-src — never request a dead path
+        if (!frame.dataset.src) return
         if (!frame.src || frame.src === 'about:blank') {
           frame.src = frame.dataset.src
         }
@@ -763,9 +812,14 @@ function renderGameGrid() {
     })
   })
 
-  // Bind click to launch
+  // Bind click to launch (unhosted cards get a toast, never a dead iframe)
   grid.querySelectorAll('.game-card').forEach(card => {
     card.addEventListener('click', () => {
+      const game = GAMES.find(g => g.id === card.dataset.game)
+      if (!isGameHosted(game)) {
+        showPortalToast(`${game ? game.title : card.dataset.game} — not hosted yet`)
+        return
+      }
       launchGame(card.dataset.src, card.dataset.game)
     })
   })
@@ -894,6 +948,14 @@ function initGameSearch() {
 setTimeout(initGameSearch, 100)
 
 function launchGame(src, gameId) {
+  // Guard: refuse unhosted / localhost / non-HTML targets (also covers the
+  // Konami easter egg and any future caller). Registry lookup first; unknown
+  // ids (easter eggs) fall back to validating the raw src.
+  const game = GAMES.find(g => g.id === gameId) || { src }
+  if (!isGameHosted(game)) {
+    showPortalToast(`${game.title || gameId || 'Game'} — not hosted yet`)
+    return
+  }
   const viewer = document.getElementById('game-viewer')
   const frame = document.getElementById('game-frame')
 
